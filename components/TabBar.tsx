@@ -1,57 +1,134 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
 import { BottomTabBarHeightCallbackContext, type BottomTabBarProps } from 'expo-router/js-tabs';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { Animated, PanResponder, Pressable, StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
+import { useCallback, useContext, type ComponentProps } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { GestureDetector, GestureStateManager, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation, interpolate, Extrapolation, ReduceMotion, useAnimatedStyle,
+  useDerivedValue, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { colors as palette, fonts, radius } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
-import { useMotionEnabled } from './Motion';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
-const createButtonSize = 52;
-const createClearance = 10;
-const createRise = 10;
+const barTopInset = 10;
 const barHeight = 60;
+const rowPadding = 6;
+const slotGap = 4;
+const slotPadding = 4;
+const pillHeight = 47;
+const lensOverhang = 5;
 const holdDelay = 150;
 const dragThreshold = 6;
 const liftedScale = 1.15;
+const spring = { stiffness: 350, damping: 30, mass: 0.8, overshootClamping: true };
 
 const tabs = {
   index: { label: 'Home', icon: 'home-outline', filledIcon: 'home' },
   tasks: { label: 'Tasks', icon: 'list-outline', filledIcon: 'list' },
   calendar: { label: 'Calendar', icon: 'calendar-outline', filledIcon: 'calendar' },
   profile: { label: 'Profile', icon: 'person-outline', filledIcon: 'person' },
-} satisfies Record<string, { label: string; icon: IconName; filledIcon: IconName }>;
+} as const satisfies Record<string, { label: string; icon: IconName; filledIcon: IconName }>;
 type TabName = keyof typeof tabs;
-const tabNames = Object.keys(tabs) as TabName[];
+const tabNames: readonly TabName[] = ['index', 'tasks', 'calendar', 'profile'];
+const glyphs = Ionicons.getRawGlyphMap();
 
-type TabGesture = {
-  target: TabName;
-  offsetX: number;
-  offsetY: number;
-  active: boolean;
-  hold?: ReturnType<typeof setTimeout>;
-};
+type Point = { x: number; y: number };
+type Contact = Point & { tab: number };
+type BarSize = { width: number; height: number };
 
-type Highlight = { name: TabName; frame: LayoutRectangle; settling: boolean };
+function tabWidth(width: number) {
+  'worklet';
+  return (width - 2 * rowPadding - 3 * slotGap) / 4;
+}
 
-const spring = { stiffness: 350, damping: 30, mass: 0.8, overshootClamping: true, useNativeDriver: true };
+function tabCenter(index: number, width: number) {
+  'worklet';
+  return rowPadding + (index + 0.5) * tabWidth(width) + index * slotGap;
+}
 
-export default function TabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
-  const router = useRouter();
+function tabAt(x: number, width: number) {
+  'worklet';
+  const index = Math.floor((x - rowPadding + slotGap / 2) / (tabWidth(width) + slotGap));
+  return Math.max(0, Math.min(3, index));
+}
+
+function insideBar({ x, y }: Point, { width, height }: BarSize) {
+  'worklet';
+  return x >= 0 && x < width && y >= barTopInset && y < height;
+}
+
+function TabContents({ name, index, selected, selectedInk, activeColor, bar, lensX, lift, lensVisible, reduceMotion }: {
+  name: TabName;
+  index: number;
+  selected: boolean;
+  selectedInk: string;
+  activeColor: string;
+  bar: SharedValue<BarSize>;
+  lensX: SharedValue<number>;
+  lift: SharedValue<number>;
+  lensVisible: SharedValue<boolean>;
+  reduceMotion: boolean;
+}) {
+  const { label, icon, filledIcon } = tabs[name];
+  const proximity = useDerivedValue(() => {
+    if (!lensVisible.value) return 0;
+    const { width } = bar.value;
+    const distance = Math.abs(lensX.value - tabCenter(index, width));
+    return interpolate(distance, [0, tabWidth(width) + slotGap], [1, 0], Extrapolation.CLAMP);
+  });
+  const pillStyle = useAnimatedStyle(() => ({
+    backgroundColor: selected && !lensVisible.value ? activeColor : 'transparent',
+  }));
+  const textStyle = useAnimatedStyle(() => ({
+    color: selected && !lensVisible.value ? selectedInk : palette.dark.ink,
+  }));
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: reduceMotion ? 1 : 1 + (liftedScale - 1) * lift.value * proximity.value }],
+  }));
+  // Both glyphs occupy the same space. At any position exactly one is visible.
+  const outlineStyle = useAnimatedStyle(() => ({ opacity: proximity.value > 0.5 ? 0 : 1 }));
+  const filledStyle = useAnimatedStyle(() => ({ opacity: proximity.value > 0.5 ? 1 : 0 }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.pill, pillStyle]}
+    >
+      <Animated.View style={iconStyle}>
+        <Animated.Text style={[styles.icon, textStyle, outlineStyle]}>
+          {String.fromCodePoint(Number(glyphs[icon]))}
+        </Animated.Text>
+        <Animated.Text style={[StyleSheet.absoluteFill, styles.icon, textStyle, filledStyle]}>
+          {String.fromCodePoint(Number(glyphs[filledIcon]))}
+        </Animated.Text>
+      </Animated.View>
+      <Animated.Text style={[styles.label, textStyle]}>{label}</Animated.Text>
+    </Animated.View>
+  );
+}
+
+export default function TabBar({ state, emitter, navigateToTab, insets, onHeightMeasured }: BottomTabBarProps & {
+  onHeightMeasured?: (height: number) => void;
+}) {
   const onHeightChange = useContext(BottomTabBarHeightCallbackContext);
   const { colors, resolvedMode } = useTheme();
-  const motionEnabled = useMotionEnabled();
+  const reduceMotion = useReducedMotion();
   const selectedKey = state.routes[state.index]?.key;
   const barColor = resolvedMode === 'dark' ? colors.surface : palette.light.ink;
-  const rowLayout = useRef<LayoutRectangle | null>(null);
-  const slotLayouts = useRef<Partial<Record<TabName, LayoutRectangle>>>({});
-  const pillLayouts = useRef<Partial<Record<TabName, LayoutRectangle>>>({});
-  const gesture = useRef<TabGesture | null>(null);
-  const [highlight, setHighlight] = useState<Highlight | null>(null);
-  const [position] = useState(() => new Animated.Value(0));
-  const [scale] = useState(() => new Animated.Value(1));
-  const [opacity] = useState(() => new Animated.Value(1));
+  const available = tabNames.map((name) => state.routes.some((route) => route.name === name));
+
+  const bar = useSharedValue<BarSize>({ width: 0, height: 0 });
+  const contact = useSharedValue<Contact | null>(null);
+  const hold = useSharedValue(0);
+  const active = useSharedValue(false);
+  const lensX = useSharedValue(0);
+  const lift = useSharedValue(0);
+  const lensVisible = useSharedValue(false);
 
   const selectTab = useCallback((name: TabName) => {
     const route = state.routes.find((item) => item.name === name);
@@ -65,212 +142,174 @@ export default function TabBar({ state, emitter, navigateToTab, insets }: Bottom
     if (route) emitter.emit({ type: 'tabLongPress', target: route.key });
   }, [emitter, state.routes]);
 
-  const interaction = useRef({ motionEnabled, selectTab, emitTabLongPress });
-  useLayoutEffect(() => {
-    interaction.current = { motionEnabled, selectTab, emitTabLongPress };
-  }, [motionEnabled, selectTab, emitTabLongPress]);
+  function moveLens(x: number) {
+    'worklet';
+    const { width } = bar.value;
+    lensX.value = Math.max(rowPadding, Math.min(width - rowPadding, x));
+  }
 
-  useEffect(() => () => {
-    clearTimeout(gesture.current?.hold);
-    position.stopAnimation();
-    scale.stopAnimation();
-    opacity.stopAnimation();
-  }, [opacity, position, scale]);
+  function begin(tag: number, x: number) {
+    'worklet';
+    active.value = true;
+    cancelAnimation(lift);
+    moveLens(x);
+    lensVisible.value = true;
+    lift.value = reduceMotion ? 1 : withSpring(1, spring);
+    GestureStateManager.activate(tag);
+  }
 
-  const responders = useMemo(() => {
-    function getPill(name: TabName) {
-      const slot = slotLayouts.current[name];
-      const pill = pillLayouts.current[name];
-      if (!slot || !pill) return;
-      return { ...pill, x: slot.x + pill.x, y: slot.y + pill.y };
-    }
+  function finish(point?: Point) {
+    'worklet';
+    cancelAnimation(hold);
+    contact.value = null;
+    if (!active.value) return;
+    active.value = false;
 
-    function insideBar(x: number, y: number) {
-      const row = rowLayout.current;
-      return !!row && x >= 0 && x < row.width && y >= createRise && y < row.height;
-    }
+    const size = bar.value;
+    const valid = point !== undefined && insideBar(point, size);
+    if (valid) moveLens(point.x);
+    const target = tabAt(lensX.value, size.width);
+    const shouldSelect = valid && available[target];
+    const restingX = shouldSelect ? tabCenter(target, size.width) : lensX.value;
+    if (shouldSelect) scheduleOnRN(selectTab, tabNames[target]);
 
-    function tabAt(x: number) {
-      return tabNames.find((name) => {
-        const slot = slotLayouts.current[name];
-        return slot && x >= slot.x && x < slot.x + slot.width;
+    if (reduceMotion) {
+      lensX.value = restingX;
+      lift.value = 0;
+      lensVisible.value = false;
+    } else {
+      lensX.value = withSpring(restingX, spring);
+      lift.value = withSpring(0, spring, (finished) => {
+        if (finished && !active.value) {
+          lensX.value = restingX;
+          lensVisible.value = false;
+        }
       });
     }
+  }
 
-    function lift(touch: TabGesture) {
-      const frame = getPill(touch.target);
-      if (!frame) return;
-      clearTimeout(touch.hold);
-      touch.active = true;
-      position.setValue(frame.x);
-      scale.setValue(1);
-      opacity.setValue(1);
-      setHighlight({ name: touch.target, frame, settling: false });
-      if (interaction.current.motionEnabled) {
-        Animated.spring(scale, { ...spring, toValue: liftedScale }).start();
-      } else {
-        scale.setValue(liftedScale);
-      }
-    }
-
-    function slide(touch: TabGesture, name: TabName, x: number) {
-      const frame = getPill(name);
-      if (!frame) return;
-      if (name !== touch.target) {
-        touch.target = name;
-        setHighlight({ name, frame, settling: false });
-      }
-      const offset = Math.max(-5, Math.min(5, (x - frame.x - frame.width / 2) * 0.2));
-      if (interaction.current.motionEnabled) {
-        Animated.spring(position, { ...spring, toValue: frame.x + offset }).start();
-      } else {
-        position.setValue(frame.x);
-      }
-    }
-
-    function finish(name?: TabName) {
-      const touch = gesture.current;
-      if (!touch) return;
-      gesture.current = null;
-      clearTimeout(touch.hold);
-      const destination = name ?? touch.target;
-      const frame = touch.active ? getPill(destination) : undefined;
-
-      if (frame && interaction.current.motionEnabled) {
-        const settling: Highlight = { name: destination, frame, settling: true };
-        setHighlight(settling);
-        Animated.parallel([
-          Animated.spring(position, { ...spring, toValue: frame.x }),
-          Animated.spring(scale, { ...spring, toValue: 1 }),
-          Animated.timing(opacity, { toValue: 0, duration: 140, useNativeDriver: true }),
-        ]).start(({ finished }) => {
-          if (finished) setHighlight((current) => current === settling ? null : current);
-        });
-      } else {
-        setHighlight(null);
+  const gesture = usePanGesture({
+    manualActivation: true,
+    cancelsJSResponder: true,
+    cancelsTouchesInView: true,
+    shouldCancelWhenOutside: false,
+    maxPointers: 1,
+    onTouchesDown(event) {
+      'worklet';
+      const point = event.changedTouches[0];
+      const size = bar.value;
+      if (event.numberOfTouches !== 1 || !point || !insideBar(point, size)) {
+        finish();
+        GestureStateManager.fail(event.handlerTag);
+        return;
       }
 
-      if (name) interaction.current.selectTab(name);
-    }
+      const tab = tabAt(point.x, size.width);
+      if (!available[tab] || Math.abs(point.x - tabCenter(tab, size.width)) > tabWidth(size.width) / 2) {
+        GestureStateManager.fail(event.handlerTag);
+        return;
+      }
 
-    function createResponder(name: TabName) {
-      return PanResponder.create({
-        // Capture above Pressable so a touch releases through one path. Pressable
-        // still handles accessibility activation and presses before layout.
-        onStartShouldSetPanResponderCapture: (event) =>
-          event.nativeEvent.touches.length === 1 && !!rowLayout.current && !!getPill(name),
-        onPanResponderGrant: ({ nativeEvent }) => {
-          const slot = slotLayouts.current[name];
-          if (!slot) return;
-          position.stopAnimation();
-          scale.stopAnimation();
-          opacity.stopAnimation();
-          setHighlight(null);
-          // The absolute-fill Pressable and its wrapper have the same origin.
-          const touch: TabGesture = {
-            target: name,
-            offsetX: slot.x + nativeEvent.locationX - nativeEvent.pageX,
-            offsetY: slot.y + nativeEvent.locationY - nativeEvent.pageY,
-            active: false,
-          };
-          gesture.current = touch;
-          touch.hold = setTimeout(() => {
-            if (gesture.current !== touch) return;
-            lift(touch);
-            interaction.current.emitTabLongPress(name);
-          }, holdDelay);
-        },
-        onPanResponderStart: (_, state) => {
-          if (state.numberActiveTouches > 1) finish();
-        },
-        onPanResponderMove: ({ nativeEvent }, { dx, dy }) => {
-          const touch = gesture.current;
-          if (!touch) return;
-          const x = nativeEvent.pageX + touch.offsetX;
-          const y = nativeEvent.pageY + touch.offsetY;
-          const overBar = insideBar(x, y);
+      contact.value = { x: point.x, y: point.y, tab };
+      hold.value = 0;
+      const tag = event.handlerTag;
+      // Honor the hold delay even when the system disables visual animations.
+      hold.value = withDelay(holdDelay, withTiming(1, { duration: 0, reduceMotion: ReduceMotion.Never }, (finished) => {
+        const start = contact.value;
+        if (!finished || !start || active.value) return;
+        begin(tag, start.x);
+        scheduleOnRN(emitTabLongPress, tabNames[start.tab]);
+      }), ReduceMotion.Never);
+    },
+    onTouchesMove(event) {
+      'worklet';
+      const start = contact.value;
+      const point = event.changedTouches[0];
+      if (!start || !point) return;
 
-          if (!touch.active && (Math.abs(dx) >= dragThreshold || Math.abs(dy) >= dragThreshold)) {
-            clearTimeout(touch.hold);
-            if (overBar && Math.abs(dx) >= Math.abs(dy)) lift(touch);
-          }
+      if (active.value) {
+        moveLens(point.x);
+        return;
+      }
 
-          const target = overBar ? tabAt(x) : undefined;
-          if (touch.active && target) slide(touch, target, x);
-        },
-        onPanResponderRelease: ({ nativeEvent }) => {
-          const touch = gesture.current;
-          if (!touch) return;
-          const x = nativeEvent.pageX + touch.offsetX;
-          const y = nativeEvent.pageY + touch.offsetY;
-          if (!insideBar(x, y)) {
-            finish();
-            return;
-          }
-          const target = tabAt(x);
-          if (touch.active) {
-            finish(target ?? touch.target);
-          } else {
-            finish(target === name ? name : undefined);
-          }
-        },
-        onPanResponderTerminate: () => finish(),
-      }).panHandlers;
+      const dx = Math.abs(point.x - start.x);
+      const dy = Math.abs(point.y - start.y);
+      if (Math.max(dx, dy) < dragThreshold) return;
+      cancelAnimation(hold);
+      if (dx >= dy && insideBar(point, bar.value)) begin(event.handlerTag, point.x);
+    },
+    onTouchesUp(event) {
+      'worklet';
+      finish(event.changedTouches[0]);
+    },
+    onTouchesCancel() {
+      'worklet';
+      finish();
+    },
+    onDeactivate(event) {
+      'worklet';
+      finish(event.canceled ? undefined : event);
+    },
+    onFinalize(event) {
+      'worklet';
+      finish(event.canceled ? undefined : event);
+    },
+  });
+
+  const glassStyle = useAnimatedStyle(() => {
+    const { width, height } = bar.value;
+    const baseWidth = Math.max(1, tabWidth(width) - 2 * slotPadding);
+    const centerY = (height + barTopInset) / 2;
+    const fullHeight = Math.max(pillHeight, height - barTopInset + 2 * lensOverhang);
+    const opacity = lensVisible.value ? 1 : 0;
+
+    if (reduceMotion) {
+      const glassWidth = baseWidth * liftedScale;
+      return {
+        width: glassWidth, height: fullHeight, opacity,
+        transform: [{ translateX: lensX.value - glassWidth / 2 }, { translateY: centerY - fullHeight / 2 }],
+      };
     }
 
     return {
-      index: createResponder('index'),
-      tasks: createResponder('tasks'),
-      calendar: createResponder('calendar'),
-      profile: createResponder('profile'),
+      width: baseWidth, height: pillHeight, opacity,
+      transform: [
+        { translateX: lensX.value - baseWidth / 2 },
+        { translateY: centerY - pillHeight / 2 },
+        { scaleX: 1 + (liftedScale - 1) * lift.value },
+        { scaleY: 1 + (fullHeight / pillHeight - 1) * lift.value },
+      ],
     };
-  }, [opacity, position, scale]);
+  });
 
-  function renderTab(name: TabName) {
+  function renderTab(name: TabName, index: number) {
     const route = state.routes.find((item) => item.name === name);
     if (!route) return <View key={name} style={styles.tabSlot} />;
     const selected = route.key === selectedKey;
-    const { label, icon } = tabs[name];
-    const tracking = highlight && !highlight.settling;
-    const showActive = selected && !tracking;
-    const ink = showActive ? colors.onLime : palette.dark.ink;
-
     return (
-      <View
+      <Pressable
         key={route.key}
-        {...responders[name]}
+        accessibilityRole="tab"
+        accessibilityLabel={tabs[name].label}
+        accessibilityState={{ selected }}
+        onPress={() => selectTab(name)}
+        onLongPress={() => emitTabLongPress(name)}
         style={styles.tabSlot}
-        onLayout={({ nativeEvent }) => { slotLayouts.current[name] = nativeEvent.layout; }}
       >
-        <View
-          pointerEvents="none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          onLayout={({ nativeEvent }) => { pillLayouts.current[name] = nativeEvent.layout; }}
-          style={[
-            styles.pill,
-            showActive && { backgroundColor: colors.lime },
-            tracking && highlight.name === name && styles.hiddenPill,
-          ]}
-        >
-          <Ionicons accessible={false} name={icon} size={19} color={ink} />
-          <Text style={[styles.label, { color: ink }]}>{label}</Text>
-        </View>
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityLabel={label}
-          accessibilityState={{ selected }}
-          onPress={() => selectTab(name)}
-          onLongPress={() => emitTabLongPress(name)}
-          style={StyleSheet.absoluteFill}
+        <TabContents
+          name={name} index={index} selected={selected} selectedInk={colors.onLime} activeColor={colors.lime}
+          bar={bar} lensX={lensX} lift={lift} lensVisible={lensVisible} reduceMotion={reduceMotion}
         />
-      </View>
+      </Pressable>
     );
   }
 
   return (
     <View
-      onLayout={(event) => onHeightChange?.(event.nativeEvent.layout.height)}
+      onLayout={({ nativeEvent: { layout: { height } } }) => {
+        onHeightChange?.(height);
+        onHeightMeasured?.(height);
+      }}
       style={[styles.safe, { paddingBottom: Math.max(insets.bottom, 8), backgroundColor: colors.bg }]}
     >
       <View style={styles.bar}>
@@ -278,46 +317,29 @@ export default function TabBar({ state, emitter, navigateToTab, insets }: Bottom
           pointerEvents="none"
           style={[styles.backdrop, { backgroundColor: barColor, borderColor: colors.divider }]}
         />
-        <View style={styles.slots} onLayout={({ nativeEvent }) => { rowLayout.current = nativeEvent.layout; }}>
-          {renderTab('index')}
-          {renderTab('tasks')}
-          <View style={styles.createSlot}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Create task"
-              onPress={() => router.push('/task-form')}
-              style={[styles.create, { backgroundColor: colors.orange, borderColor: barColor }]}
-            >
-              <Ionicons accessible={false} name="add" size={27} color={colors.onLime} />
-            </Pressable>
-          </View>
-          {renderTab('calendar')}
-          {renderTab('profile')}
-          {highlight && (
+        <GestureDetector gesture={gesture}>
+          <View
+            collapsable={false}
+            style={styles.slots}
+            onLayout={({ nativeEvent: { layout: { width, height } } }) => { bar.value = { width, height }; }}
+          >
+            {/* The glass is behind the original tab content and owns no labels. */}
             <Animated.View
               pointerEvents="none"
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
               style={[
-                styles.pill,
-                styles.glassPill,
-                {
-                  top: highlight.frame.y,
-                  width: highlight.frame.width,
-                  height: highlight.frame.height,
-                  backgroundColor: colors.tabGlass,
-                  borderColor: colors.tabGlassBorder,
-                  shadowColor: colors.onLime,
-                  opacity,
-                  transform: [{ translateX: position }, { scale }],
-                },
+                styles.glass,
+                { backgroundColor: colors.tabGlass, borderColor: colors.tabGlassBorder, shadowColor: colors.onLime },
+                glassStyle,
               ]}
-            >
-              <Ionicons accessible={false} name={tabs[highlight.name].filledIcon} size={19} color={palette.dark.ink} />
-              <Text style={[styles.label, { color: palette.dark.ink }]}>{tabs[highlight.name].label}</Text>
-            </Animated.View>
-          )}
-        </View>
+            />
+            {renderTab('index', 0)}
+            {renderTab('tasks', 1)}
+            {renderTab('calendar', 2)}
+            {renderTab('profile', 3)}
+          </View>
+        </GestureDetector>
       </View>
     </View>
   );
@@ -327,30 +349,25 @@ const styles = StyleSheet.create({
   safe: { paddingTop: 2, paddingHorizontal: 12 },
   bar: { alignSelf: 'center', width: '100%', maxWidth: 560 },
   backdrop: {
-    position: 'absolute', top: createRise, bottom: 0, left: 0, right: 0,
+    position: 'absolute', top: barTopInset, bottom: 0, left: 0, right: 0,
     borderRadius: radius.pill, borderWidth: 1,
   },
   slots: {
-    flexDirection: 'row', minHeight: barHeight + createRise,
-    paddingHorizontal: 6, paddingBottom: 6, gap: 4,
+    flexDirection: 'row', minHeight: barHeight + barTopInset,
+    paddingHorizontal: rowPadding, paddingBottom: 6, gap: slotGap,
   },
   tabSlot: {
-    flex: 1, minWidth: 0, marginTop: createRise, paddingTop: 6, paddingHorizontal: 4,
+    flex: 1, minWidth: 0, marginTop: barTopInset, paddingTop: 6, paddingHorizontal: slotPadding,
     justifyContent: 'center',
   },
   pill: {
-    alignSelf: 'stretch', minHeight: 47, borderRadius: radius.pill, gap: 3,
+    alignSelf: 'stretch', minHeight: pillHeight, borderRadius: radius.pill, gap: 3,
     alignItems: 'center', justifyContent: 'center',
   },
-  hiddenPill: { opacity: 0 },
-  glassPill: {
-    position: 'absolute', left: 0, zIndex: 1, borderWidth: StyleSheet.hairlineWidth,
+  glass: {
+    position: 'absolute', top: 0, left: 0, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth,
     shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 7,
   },
+  icon: { fontFamily: Ionicons.getFontFamily(), fontSize: 19, textAlign: 'center' },
   label: { fontFamily: fonts.bodySemibold, fontSize: 10, textAlign: 'center' },
-  createSlot: { width: createButtonSize + 2 * createClearance, flexShrink: 0, alignItems: 'center', zIndex: 2 },
-  create: {
-    width: createButtonSize, height: createButtonSize,
-    borderWidth: 1, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
-  },
 });

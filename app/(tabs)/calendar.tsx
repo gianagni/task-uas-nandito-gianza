@@ -23,7 +23,7 @@ export default function CalendarScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const paddingBottom = useBottomTabBarHeight() + 16;
+  const paddingBottom = useBottomTabBarHeight() + 16 + 56 + 16;
   const { colors, resolvedMode } = useTheme();
   const { tasks, status, reload } = useTasks();
   const [selectedDate, setSelectedDate] = useState(() => new Date());

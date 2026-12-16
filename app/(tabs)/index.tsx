@@ -18,7 +18,7 @@ export default function HomeScreen() {
   const { colors } = useTheme();
   const { profileStatus, retryProfile } = useAuth();
   const router = useRouter();
-  const paddingBottom = useBottomTabBarHeight() + 16;
+  const paddingBottom = useBottomTabBarHeight() + 16 + 56 + 16;
   const { tasks, status, reload, changeStatus } = useTasks();
   const [now, setNow] = useState(Date.now);
   const [editingStatus, setEditingStatus] = useState<TaskWithCategory | null>(null);

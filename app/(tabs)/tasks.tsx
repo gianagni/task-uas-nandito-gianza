@@ -13,7 +13,7 @@ import type { Priority, TaskStatus } from '../../types';
 
 export default function TaskListScreen() {
   const router = useRouter();
-  const paddingBottom = useBottomTabBarHeight() + 16;
+  const paddingBottom = useBottomTabBarHeight() + 16 + 56 + 16;
   const { colors, resolvedMode } = useTheme();
   const { tasks, status, reload, changeStatus } = useTasks();
   const [search, setSearch] = useState('');
