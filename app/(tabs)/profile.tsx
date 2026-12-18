@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useBottomTabBarHeight } from 'expo-router/js-tabs';
 import { useRef, useState } from 'react';
 import {
-  Image, Keyboard, Pressable, StyleSheet, Text, View,
+  Image, Keyboard, Platform, Pressable, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActionButton, EmptyState, ErrorState, FloatingInput, FormScrollView, Skeleton, TabScreenHeader } from '../../components/UI';
@@ -13,6 +13,36 @@ import { useTheme } from '../../context/ThemeContext';
 import { useProfile } from '../../hooks/useProfile';
 
 type Feedback = { message: string; error?: boolean };
+
+async function webAvatarBase64(uri: string): Promise<string> {
+  try {
+    const image = document.createElement('img');
+    image.src = uri;
+    await image.decode();
+
+    const cropSize = Math.min(image.naturalWidth, image.naturalHeight);
+    const size = Math.min(cropSize, 512);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    if (!context || size === 0) throw new Error('Image has no usable dimensions.');
+
+    const left = (image.naturalWidth - cropSize) / 2;
+    const top = (image.naturalHeight - cropSize) / 2;
+    context.fillStyle = '#FFFFFF';
+    context.fillRect(0, 0, size, size);
+    context.drawImage(image, left, top, cropSize, cropSize, 0, 0, size, size);
+    const jpegUrl = canvas.toDataURL('image/jpeg', 0.7);
+    const jpegPrefix = 'data:image/jpeg;base64,';
+    if (!jpegUrl.startsWith(jpegPrefix)) throw new Error('JPEG encoding failed.');
+    return jpegUrl.slice(jpegPrefix.length);
+  } catch {
+    throw new Error('Couldn’t read the selected photo. Choose another image.');
+  } finally {
+    if (uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+  }
+}
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -65,16 +95,15 @@ export default function ProfileScreen() {
     try {
       let base64 = previousSelection;
       if (!base64) {
+        const web = Platform.OS === 'web';
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
-          allowsEditing: true,
-          aspect: [1, 1],
-          quality: 0.7,
-          base64: true,
+          ...(web ? {} : { allowsEditing: true, aspect: [1, 1], quality: 0.7, base64: true }),
         });
         if (result.canceled) return;
         setRetryPhoto(null);
-        base64 = result.assets[0]?.base64 ?? undefined;
+        const asset = result.assets[0];
+        base64 = asset && web ? await webAvatarBase64(asset.uri) : asset?.base64 ?? undefined;
         if (!base64) throw new Error('Couldn’t read the selected photo. Choose another image.');
       }
       setRetryPhoto(base64);

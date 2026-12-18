@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BottomTabBarHeightCallbackContext, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { useCallback, useContext, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureStateManager, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation, interpolate, Extrapolation, ReduceMotion, useAnimatedStyle,
@@ -319,7 +319,7 @@ export default function TabBar({ state, emitter, navigateToTab, insets, onHeight
         />
         <GestureDetector gesture={gesture}>
           <View
-            collapsable={false}
+            collapsable={Platform.OS === 'web' ? undefined : false}
             style={styles.slots}
             onLayout={({ nativeEvent: { layout: { width, height } } }) => { bar.value = { width, height }; }}
           >

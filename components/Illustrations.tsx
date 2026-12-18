@@ -1,10 +1,13 @@
+import { Platform } from 'react-native';
 import Svg, { Circle, G, Line, Path, Rect } from 'react-native-svg';
 import { useTheme } from '../context/ThemeContext';
+
+export const decorativeSvgProps = Platform.OS === 'web' ? { 'aria-hidden': true } : { accessible: false };
 
 export function TaskFlowMark({ size = 38 }: { size?: number }) {
   const { colors } = useTheme();
   return (
-    <Svg width={size} height={size} viewBox="0 0 48 48" fill="none" accessible={false}>
+    <Svg width={size} height={size} viewBox="0 0 48 48" fill="none" {...decorativeSvgProps}>
       <Path
         d="M8 12a4 4 0 0 1 4-4h24a4 4 0 0 1 4 4v7.5a4.5 4.5 0 0 0 0 9V36a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4v-7.5a4.5 4.5 0 0 0 0-9z"
         fill={colors.orange}
@@ -20,7 +23,7 @@ export function WelcomeTickets() {
   const { colors } = useTheme();
   const outline = colors.onLime;
   return (
-    <Svg width="100%" height="100%" viewBox="0 0 300 220" fill="none" accessible={false}>
+    <Svg width="100%" height="100%" viewBox="0 0 300 220" fill="none" {...decorativeSvgProps}>
       <G transform="translate(36 22) rotate(-7)">
         <Rect width={210} height={106} rx={20} fill={colors.surface} stroke={colors.ink} strokeWidth={2.8} />
         <Rect x={20} y={18} width={64} height={14} rx={7} fill={colors.lime} stroke={outline} strokeWidth={2} />
@@ -58,7 +61,7 @@ export function EmptyCategoriesIllustration() {
   const { colors } = useTheme();
   const outline = colors.onLime;
   return (
-    <Svg width={156} height={120} viewBox="0 0 180 140" fill="none" accessible={false}>
+    <Svg width={156} height={120} viewBox="0 0 180 140" fill="none" {...decorativeSvgProps}>
       <Rect x={26} y={40} width={70} height={32} rx={16} fill={colors.orange} stroke={outline} strokeWidth={2.5} />
       <Rect x={84} y={40} width={70} height={32} rx={16} fill={colors.surface} stroke={colors.ink} strokeWidth={2.5} />
       <Rect x={46} y={80} width={88} height={32} rx={16} fill={colors.lime} stroke={outline} strokeWidth={2.5} />
@@ -72,7 +75,7 @@ export function EmptyCategoriesIllustration() {
 export function EmptyDateIllustration() {
   const { colors } = useTheme();
   return (
-    <Svg width={112} height={84} viewBox="0 0 180 140" fill="none" accessible={false}>
+    <Svg width={112} height={84} viewBox="0 0 180 140" fill="none" {...decorativeSvgProps}>
       <Rect x={34} y={26} width={112} height={90} rx={20} fill={colors.surface} stroke={colors.ink} strokeWidth={2.5} />
       <Rect x={35} y={27} width={110} height={26} rx={12} fill={colors.orange} />
       <Path d="M34 53h112M64 18v14M116 18v14" stroke={colors.ink} strokeWidth={2.5} strokeLinecap="round" />

@@ -21,7 +21,7 @@ function photoBytes(base64: string): ArrayBuffer {
   const buffer = new ArrayBuffer((base64.length / 4) * 3 - padding);
   const bytes = new Uint8Array(buffer);
 
-  // The image picker supplies standard base64-encoded JPEG bytes on both native platforms.
+  // The Profile screen supplies JPEG data from the native picker or browser canvas.
   for (let input = 0, output = 0; input < base64.length; input += 4) {
     const a = base64Alphabet.indexOf(base64[input]);
     const b = base64Alphabet.indexOf(base64[input + 1]);

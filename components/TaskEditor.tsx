@@ -53,6 +53,49 @@ function DeadlinePicker({
   );
 }
 
+function WebDeadlineInput({
+  value, disabled, error, onChange,
+}: { value: Date; disabled: boolean; error: string; onChange: (value: Date | null) => void }) {
+  const { colors, resolvedMode } = useTheme();
+  const [input, setInput] = useState(() => {
+    const iso = value.toISOString();
+    return toLocalDateInput(iso) + 'T' + toLocalTimeInput(iso);
+  });
+
+  return (
+    <label style={{
+      display: 'flex', flexDirection: 'column', gap: 4, padding: 9,
+      border: '1px solid ' + (error ? colors.danger : colors.divider), borderRadius: radius.input,
+      backgroundColor: colors.surface, color: colors.muted, fontFamily: fonts.bodyMedium, fontSize: 12,
+    }}>
+      Due date and time
+      <input
+        type="datetime-local"
+        required
+        disabled={disabled}
+        aria-invalid={!!error}
+        value={input}
+        style={{
+          minHeight: 44, minWidth: 0, backgroundColor: colors.surface, color: colors.ink,
+          colorScheme: resolvedMode, fontFamily: fonts.bodySemibold, fontSize: 14,
+        }}
+        onChange={(event) => {
+          const nextInput = event.currentTarget.value;
+          setInput(nextInput);
+          const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(nextInput);
+          const next = new Date(nextInput);
+          if (!match || !Number.isFinite(next.getTime())) {
+            onChange(null);
+            return;
+          }
+          const iso = next.toISOString();
+          onChange(toLocalDateInput(iso) === match[1] && toLocalTimeInput(iso) === match[2] ? next : null);
+        }}
+      />
+    </label>
+  );
+}
+
 export default function TaskEditor({
   task, categories, categoryStatus, reloadCategories, onCategories, onClose, onSaved, onSave,
 }: {
@@ -183,10 +226,17 @@ export default function TaskEditor({
 
         <View style={styles.group}>
           <Text accessibilityRole="header" style={[styles.groupTitle, { color: colors.ink }]}>Deadline</Text>
-          <View style={styles.dates}>
-            <DeadlinePicker mode="date" value={deadline} disabled={busy} onSelect={(value) => changeDeadline('date', value)} />
-            <DeadlinePicker mode="time" value={deadline} disabled={busy} onSelect={(value) => changeDeadline('time', value)} />
-          </View>
+          {Platform.OS === 'web' ? (
+            <WebDeadlineInput value={deadline} disabled={busy} error={deadlineError} onChange={(value) => {
+              setDeadlineError(value ? '' : 'Choose a valid local date and time.');
+              if (value) setDeadline(value);
+            }} />
+          ) : (
+            <View style={styles.dates}>
+              <DeadlinePicker mode="date" value={deadline} disabled={busy} onSelect={(value) => changeDeadline('date', value)} />
+              <DeadlinePicker mode="time" value={deadline} disabled={busy} onSelect={(value) => changeDeadline('time', value)} />
+            </View>
+          )}
           {!!deadlineError && <Text accessibilityRole="alert" style={[styles.note, { color: colors.ink }]}>{deadlineError}</Text>}
         </View>
 

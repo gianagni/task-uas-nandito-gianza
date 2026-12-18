@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated } from 'react-native';
+import { AccessibilityInfo, Animated, Platform } from 'react-native';
 import { duration } from '../constants/theme';
 
 const MotionContext = createContext(false);
@@ -44,7 +44,7 @@ export function usePressFeedback() {
       opacity.setValue(value);
       return;
     }
-    Animated.timing(opacity, { toValue: value, duration: duration.fast, useNativeDriver: true }).start();
+    Animated.timing(opacity, { toValue: value, duration: duration.fast, useNativeDriver: Platform.OS !== 'web' }).start();
   }
 
   return { opacity, onPressIn: () => setOpacity(0.72), onPressOut: () => setOpacity(1) };

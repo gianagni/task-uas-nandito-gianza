@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { categoryForeground, duration, fonts, radius } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { formatShortDate, formatTime } from '../lib/date';
@@ -145,7 +145,9 @@ export function TicketCard({
     if (!changed) return;
 
     statusFade.setValue(0.72);
-    const animation = Animated.timing(statusFade, { toValue: 1, duration: duration.base, useNativeDriver: true });
+    const animation = Animated.timing(statusFade, {
+      toValue: 1, duration: duration.base, useNativeDriver: Platform.OS !== 'web',
+    });
     animation.start();
     return () => animation.stop();
   }, [motionEnabled, statusFade, task.status]);
